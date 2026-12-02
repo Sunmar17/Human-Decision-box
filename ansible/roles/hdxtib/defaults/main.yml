@@ -24,12 +24,21 @@ hd_git_token: ''
 # Written into web-app/ and used both as compose `env_file` and for ${VAR} interpolation.
 hd_env_file: .env.local
 
+# File on the target host with KEY=value secrets, appended to the environment file. It is
+# created by hand once, so the secrets never pass through git or the CI system. Empty
+# means there is no such file.
+hd_server_secrets_file: ''
+
 hd_compose_files:
   - compose.yml
   - compose.prod.yml
 
 # Empty means every service in the compose files.
 hd_services: []
+
+# Services whose images are rebuilt. Empty means all of them. A service left out keeps
+# running its existing image, even if its repository has new commits.
+hd_build_services: []
 
 # Checked on the target host after the stack is up.
 hd_http_port: 80

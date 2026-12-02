@@ -16,6 +16,18 @@
   command: docker compose version
   changed_when: false
 
+- name: Look for the secrets file on the server
+  stat:
+    path: '{{ hd_server_secrets_file }}'
+  register: hd_secrets_stat
+  when: hd_server_secrets_file | length > 0
+
+- name: Check that the secrets file exists and is not empty
+  assert:
+    that: hd_secrets_stat.stat.exists and hd_secrets_stat.stat.size > 0
+    fail_msg: '{{ hd_server_secrets_file }} is missing or empty on the server.'
+  when: hd_server_secrets_file | length > 0
+
 - name: Create the base directory
   file:
     path: '{{ hd_base_dir }}'
@@ -39,9 +51,18 @@
     label: '{{ item.name }}'
   no_log: '{{ hd_git_token | length > 0 }}'
 
+- name: Read the secrets file on the server
+  slurp:
+    src: '{{ hd_server_secrets_file }}'
+  register: hd_secrets
+  when: hd_server_secrets_file | length > 0
+  no_log: true
+
 - name: Install the environment file
   copy:
-    src: '{{ hd_env_src }}'
+    content: |
+      {{ lookup('file', hd_env_src) }}
+      {{ (hd_secrets.content | b64decode) if hd_server_secrets_file | length > 0 else '' }}
     dest: '{{ hd_base_dir }}/web-app/{{ hd_env_file }}'
     mode: '0600'
   no_log: true
@@ -55,13 +76,32 @@
       - 'Services: {{ hd_services | join(" ") | default("all", true) }}'
       - 'Versions: {{ hd_repo_versions }} (all others: {{ hd_default_version }})'
 
-# --force-recreate also picks up changed bind-mounted files such as the nginx config,
-# which `up -d` alone would not notice.
-- name: Build and start the stack
+# The workers build with hd_base_dir as context and copy whole repositories. Without this,
+# every checkout changes .git and forces a full rebuild of the Lean image.
+- name: Keep git metadata out of the image builds
+  copy:
+    content: "**/.git\n"
+    dest: '{{ hd_base_dir }}/.dockerignore'
+    mode: '0644'
+
+# Separate from the start, so a failed build leaves the running containers alone.
+- name: Build the images
   command: >-
     docker compose -p {{ hd_project_name }} --env-file {{ hd_env_file }}
     -f {{ hd_compose_files | join(' -f ') }}
-    up --force-recreate --build -d {{ hd_services | join(' ') }}
+    build {{ hd_build_services | join(' ') }}
+  args:
+    chdir: '{{ hd_base_dir }}/web-app'
+  async: '{{ hd_deploy_timeout_seconds }}'
+  poll: 30
+
+# --force-recreate also picks up changed bind-mounted files such as the nginx config,
+# which `up -d` alone would not notice.
+- name: Start the stack
+  command: >-
+    docker compose -p {{ hd_project_name }} --env-file {{ hd_env_file }}
+    -f {{ hd_compose_files | join(' -f ') }}
+    up --force-recreate -d {{ hd_services | join(' ') }}
   args:
     chdir: '{{ hd_base_dir }}/web-app'
   async: '{{ hd_deploy_timeout_seconds }}'
