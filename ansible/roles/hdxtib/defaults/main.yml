@@ -1,0 +1,41 @@
+---
+# Everything an environment may override. hd_base_dir, hd_project_name and
+# hd_env_src have no default on purpose: the config repo must supply them.
+
+# Repositories are checked out side by side below hd_base_dir. web-app/compose.yml
+# builds with `context: ..` and mounts ../backend and others, so this layout is required.
+hd_gitlab_base: https://gitlab.com/TIBHannover/human-decision/source-code/tib-aissistant
+hd_repos:
+  - { name: web-app, url: "{{ hd_gitlab_base }}/web-app.git" }
+  - { name: backend, url: "{{ hd_gitlab_base }}/backend.git" }
+  - { name: step-contact-matrix-extraction, url: "{{ hd_gitlab_base }}/step-contact-matrix-extraction.git" }
+  - { name: knowledge-engineering, url: "{{ hd_gitlab_base }}/knowledge-engineering.git" }
+  - { name: theorem-proving, url: "{{ hd_gitlab_base }}/theorem-proving.git" }
+  - { name: neurosym-asp, url: "{{ hd_gitlab_base }}/neurosym-asp.git" }
+
+# Branch, tag or commit per repository; hd_default_version covers the rest.
+hd_default_version: main
+hd_repo_versions: {}
+
+# Read-only credentials for private repositories. Leave empty for public ones.
+hd_git_user: ''
+hd_git_token: ''
+
+# Written into web-app/ and used both as compose `env_file` and for ${VAR} interpolation.
+hd_env_file: .env.local
+
+hd_compose_files:
+  - compose.yml
+  - compose.prod.yml
+
+# Empty means every service in the compose files.
+hd_services: []
+
+# Checked on the target host after the stack is up.
+hd_http_port: 80
+hd_health_paths:
+  - /
+  - /pb/api/health
+
+# Image builds (conda, Lean) are slow; async keeps the SSH session from timing out.
+hd_deploy_timeout_seconds: 7200

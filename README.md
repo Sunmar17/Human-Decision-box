@@ -1,41 +1,51 @@
-# Your Application Name Setup
+# Human Decision Box
 
-Install and update Your Application Name automatically via [Ansible](https://www.ansible.com/). Integrate it into your CI/CD process or test it locally with [Vagrant](https://www.vagrantup.com) and [VirtualBox](https://www.virtualbox.org).
+Deploys the hdxtib stack (web-app, py-backend, the STEP, Lean and ontology workers,
+PocketBase and the nginx front door) to a Docker host with [Ansible](https://www.ansible.com/).
+It contains no environment-specific values and no secrets. Hostnames, versions and the
+environment file come from the config repository (`hd-config`), which runs this box from
+a GitLab CI/CD pipeline.
 
-## Local installation with Vagrant for testing
+## What the `hdxtib` role does
 
-Scenario: To test Your Application Name a little bit with minimal effort, you can use a local installation in the local VirtualBox VM via Vargant. This is also suitable for developers to perform "system tests" for their changes.
+1. Checks out six repositories side by side below `hd_base_dir` (`web-app`, `backend`,
+   `step-contact-matrix-extraction`, `knowledge-engineering`, `theorem-proving`,
+   `neurosym-asp`). `web-app/compose.yml` builds from the parent directory, so this layout
+   is required. The checkout fails if tracked files were edited by hand on the server.
+2. Copies the environment file to `web-app/.env.local` with mode `0600`.
+3. Runs `docker compose -p <project> --env-file .env.local -f compose.yml -f compose.prod.yml up --force-recreate --build -d`.
+4. Waits until `/` and `/pb/api/health` answer on the host.
 
-Prerequisites
-* [Git](https://git-scm.com/downloads)
-* [Vagrant](https://www.vagrantup.com/downloads.html)
-* [VirtualBox](https://www.virtualbox.org/wiki/Downloads)
+## Variables
 
-Perform the following steps in the terminal (Linux / macOS) or in the GitBash (Windows):
-```bash
-git clone https://github.com/Sunmar17/Human-Decision-box.git
-cd Human-Decision-box
-vagrant up
-```
+Set these in the inventory of the config repository.
 
-When the installation is complete, Your Application Name will be running on
-* 192.168.98.141
+| Variable | Required | Meaning |
+|---|---|---|
+| `hd_base_dir` | yes | Directory that holds the six repositories |
+| `hd_project_name` | yes | Compose project name; must match the running stack so its data volumes are reused |
+| `hd_env_src` | yes | Path on the runner to the generated environment file |
+| `hd_default_version` | no | Branch, tag or commit for repositories not listed below (default `main`) |
+| `hd_repo_versions` | no | Map of repository name to branch, tag or commit |
+| `hd_git_user`, `hd_git_token` | no | Read-only credentials for private repositories |
+| `hd_compose_files` | no | Compose files, default `compose.yml` and `compose.prod.yml` |
+| `hd_services` | no | Services to start, default all |
+| `hd_http_port`, `hd_health_paths` | no | Health check target on the host |
 
-### Helpful Vagrant commands
+All defaults are in `ansible/roles/hdxtib/defaults/main.yml`.
 
-* `vagrant up` - Creates a new VM and runs the Ansible playbook, if no VM exists. Turn on a shut down VM, if the VM was created before
-* `vagrant halt` - Shuts down the VM
-* `vagrant destroy` - Removes the VM
-* `vagrant reload --provision` - Restarts the VM and re-runs the Ansible playbook 
-* `vagrant provision` - Re-runs the Ansible playbook without updating the ansible-scripts and without restarting the VM
-* `vagrant ssh` - SSH into the running VM
+## Target host requirements
 
-## Integration into a CI/CD process
+Python 3, git 2.31 or newer, Docker with the Compose plugin, and an SSH user that is in
+the `docker` group.
 
-Scenario: Install Your Application Name automatically on an existing system like your Test/Prod system. Since this is done via Docker containers here, the environment from which the installation is performed is always the same and there are no conflicts due to different Ansible versions on the installation host. This makes the installation more stable. You will be able to start the installation fully automatically with a simple click in the browser or even use a scheduled or triggered installation.
+## Local testing
 
-### GitLab CI/CD
+The `Vagrantfile` and `inventory_vagrant.yml` are leftovers from the box template. They do
+not set the required `hd_*` variables, so `vagrant up` fails at the first check of the
+role and is not a supported way to test this box.
 
-see https://github.com/TIBHannover/application-setup-box-template/wiki/Integration-of-automated-installation-into-GitLab-CI-CD-process
+## Running it
 
-also have a look at the [gitlab-config-example](doc/gitlab-config-example)
+See the `hd-config` repository: its `deploy production` job clones this repository and runs
+`ansible/playbook.yml`.

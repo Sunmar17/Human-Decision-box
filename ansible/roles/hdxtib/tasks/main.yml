@@ -1,0 +1,90 @@
+---
+- name: Check that the config repo supplied the required variables
+  assert:
+    that:
+      - hd_base_dir | default('') | length > 0
+      - hd_project_name | default('') | length > 0
+      - hd_env_src | default('') | length > 0
+      - hd_base_dir != 'CHANGE_ME'
+      - hd_project_name != 'CHANGE_ME'
+    fail_msg: >-
+      hd_base_dir, hd_project_name and hd_env_src must be set in the inventory or
+      passed as extra vars. hd_project_name must equal the NAME shown by
+      `docker compose ls` on the server, otherwise the data volumes are not reused.
+
+- name: Check that Docker Compose is available on the target
+  command: docker compose version
+  changed_when: false
+
+- name: Create the base directory
+  file:
+    path: '{{ hd_base_dir }}'
+    state: directory
+    mode: '0755'
+
+# force: no makes this task fail if tracked files were edited by hand on the
+# server, instead of silently discarding the edit.
+- name: Check out the repositories
+  git:
+    repo: '{{ item.url }}'
+    dest: '{{ hd_base_dir }}/{{ item.name }}'
+    version: '{{ hd_repo_versions[item.name] | default(hd_default_version) }}'
+    force: no
+  environment:
+    GIT_CONFIG_COUNT: "{{ '1' if hd_git_token | length > 0 else '0' }}"
+    GIT_CONFIG_KEY_0: 'http.https://gitlab.com/.extraheader'
+    GIT_CONFIG_VALUE_0: "Authorization: Basic {{ (hd_git_user ~ ':' ~ hd_git_token) | b64encode }}"
+  loop: '{{ hd_repos }}'
+  loop_control:
+    label: '{{ item.name }}'
+  no_log: '{{ hd_git_token | length > 0 }}'
+
+- name: Install the environment file
+  copy:
+    src: '{{ hd_env_src }}'
+    dest: '{{ hd_base_dir }}/web-app/{{ hd_env_file }}'
+    mode: '0600'
+  no_log: true
+
+- name: Show the deployment target
+  debug:
+    msg:
+      - 'Directory: {{ hd_base_dir }}'
+      - 'Compose project: {{ hd_project_name }}'
+      - 'Compose files: {{ hd_compose_files | join(" ") }}'
+      - 'Services: {{ hd_services | join(" ") | default("all", true) }}'
+      - 'Versions: {{ hd_repo_versions }} (all others: {{ hd_default_version }})'
+
+# --force-recreate also picks up changed bind-mounted files such as the nginx config,
+# which `up -d` alone would not notice.
+- name: Build and start the stack
+  command: >-
+    docker compose -p {{ hd_project_name }} --env-file {{ hd_env_file }}
+    -f {{ hd_compose_files | join(' -f ') }}
+    up --force-recreate --build -d {{ hd_services | join(' ') }}
+  args:
+    chdir: '{{ hd_base_dir }}/web-app'
+  async: '{{ hd_deploy_timeout_seconds }}'
+  poll: 30
+
+- name: Wait for the front door to answer
+  uri:
+    url: 'http://127.0.0.1:{{ hd_http_port }}{{ item }}'
+    follow_redirects: none
+    status_code: [200, 301, 302, 303, 307, 308]
+  loop: '{{ hd_health_paths }}'
+  register: hd_health
+  until: hd_health is succeeded
+  retries: 30
+  delay: 10
+
+- name: List the running containers
+  command: docker compose -p {{ hd_project_name }} ps
+  args:
+    chdir: '{{ hd_base_dir }}/web-app'
+  changed_when: false
+  register: hd_ps
+
+- name: Show the running containers
+  debug:
+    var: hd_ps.stdout_lines
